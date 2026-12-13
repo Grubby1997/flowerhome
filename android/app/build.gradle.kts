@@ -43,7 +43,10 @@ android {
             create("release") {
                 keyAlias = keystoreProperties["keyAlias"] as String
                 keyPassword = keystoreProperties["keyPassword"] as String
-                storeFile = file(keystoreProperties["storeFile"] as String)
+                // key.properties 里的 storeFile 是相对 android/ 目录的路径，
+                // 必须用 rootProject.file() 解析；用 file() 会相对 app/ 模块目录，
+                // 导致 CI 上找不到 android/flowerhome-release.jks。
+                storeFile = rootProject.file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
             }
         }
