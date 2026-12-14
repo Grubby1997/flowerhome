@@ -61,6 +61,19 @@ class PlantRepo {
     String? locationId,
     int? waterIntervalDays,
     String? note,
+    // 档案信息（不传就用模板里的值）
+    String? lightPref,
+    String? waterPref,
+    int toxicity = 0,
+    int? tempMin,
+    int? tempMax,
+    int? humidityMin,
+    int? humidityMax,
+    String? description,
+    // 创建时一并设置的提醒时间
+    List<({int hour, int minute})> reminders = const [],
+    // 额外养护类型（主类型和生长记录会自动建，这里只补别的）
+    List<({String taskType, int intervalDays})> extraSchedules = const [],
   }) async {
     final db = await AppDatabase.open();
     final nowIso = TimeUtils.nowIso();
@@ -80,12 +93,14 @@ class PlantRepo {
       speciesId: template?.id,
       locationId: locationId,
       medium: medium,
-      lightPref: template?.lightPref,
-      waterPref: template?.waterPref,
-      tempMin: template?.tempMin,
-      tempMax: template?.tempMax,
-      humidityMin: template?.humidityMin,
-      humidityMax: template?.humidityMax,
+      lightPref: lightPref ?? template?.lightPref,
+      waterPref: waterPref ?? template?.waterPref,
+      tempMin: tempMin ?? template?.tempMin,
+      tempMax: tempMax ?? template?.tempMax,
+      humidityMin: humidityMin ?? template?.humidityMin,
+      humidityMax: humidityMax ?? template?.humidityMax,
+      toxicity: toxicity,
+      description: description,
       note: note,
       sortOrder: minOrder - 1,
       createdAt: nowIso,
@@ -143,6 +158,45 @@ class PlantRepo {
           updatedAt: nowIso,
         );
         await txn.insert('care_schedule', nutrient.toMap());
+      }
+
+      // 添加时勾选的额外养护类型
+      var order = 0;
+      for (final s in extraSchedules) {
+        if (s.taskType == primaryType ||
+            s.taskType == TaskTypes.growth ||
+            s.taskType == TaskTypes.nutrient) {
+          continue;
+        }
+        final days = s.intervalDays.clamp(1, 365);
+        final schedule = CareSchedule(
+          id: IdGenerator.next(),
+          familyId: Schema.localFamilyId,
+          plantId: plant.id,
+          taskType: s.taskType,
+          intervalDays: days,
+          firstDueAt: nowIso,
+          sortOrder: order,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        );
+        await txn.insert('care_schedule', schedule.toMap());
+        order += 1;
+      }
+
+      // 添加时配的提醒时间
+      for (final r in reminders) {
+        await txn.insert('plant_reminder', {
+          'id': IdGenerator.next(),
+          'family_id': Schema.localFamilyId,
+          'plant_id': plant.id,
+          'hour': r.hour,
+          'minute': r.minute,
+          'enabled': 1,
+          'created_at': nowIso,
+          'updated_at': nowIso,
+          'deleted_flag': 'N',
+        });
       }
     });
 

@@ -225,7 +225,14 @@ class _PlantDetailPageState extends State<PlantDetailPage> {
     }
 
     if (action == 'remove') {
+      final cover = _cover;
       await PlantRepo.instance.setCoverPhoto(widget.plantId, null);
+      // 封面是单独拍的（没挂在养护记录上）才删照片；
+      // 如果它是某条生长记录里的照片，只解绑，记录还要用它。
+      if (cover != null && cover.logId == null) {
+        await PhotoService.instance.deleteFiles(cover);
+        await PhotoRepo.instance.hardDelete(cover.id);
+      }
       if (!mounted) return;
       setState(() {
         _cover = null;

@@ -53,6 +53,23 @@ class PhotoCleaner {
 
       removed += 1;
     }
+
+    // 封面专用照片（log_id 为空）如果没被任何花株当封面用，就是历史遗留的孤儿。
+    // 以前"移除封面"只解绑不删图，会留下这类文件。
+    final orphans = await db.rawQuery(
+      "SELECT * FROM photo WHERE log_id IS NULL "
+      "AND id NOT IN ("
+      "  SELECT cover_photo_id FROM plant WHERE cover_photo_id IS NOT NULL"
+      ")",
+    );
+    for (final row in orphans) {
+      final photo = Photo.fromMap(row);
+      try {
+        await PhotoService.instance.deleteFiles(photo);
+      } catch (_) {}
+      await db.delete('photo', where: 'id = ?', whereArgs: [photo.id]);
+      removed += 1;
+    }
     return removed;
   }
 }

@@ -149,6 +149,8 @@ class _EditPlantPageState extends State<EditPlantPage> {
             : _descCtrl.text.trim(),
         note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
         coverPhotoId: p.coverPhotoId,
+        // 排序是首页拖出来的，改档案不能把它冲掉
+        sortOrder: p.sortOrder,
         status: p.status,
         version: p.version,
         createdAt: TimeUtils.iso(_createdAt),

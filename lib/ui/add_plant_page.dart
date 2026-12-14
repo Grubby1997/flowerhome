@@ -3,10 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models/species_template.dart';
 import '../data/repos/plant_repo.dart';
 import '../data/repos/template_repo.dart';
+import '../data/services/reminder_service.dart';
+import 'widgets/wheel_time_picker.dart';
 
 /// 新增花株。
 ///
-/// 必填只有名称和培养方式，其余由品种模板预填，符合"60 秒建档"的目标。
+/// 必填只有名称和培养方式，其余可以留空、由品种模板预填。
+/// 同一页里也能把档案信息、提醒时间、额外的养护类型一次配好。
 class AddPlantPage extends StatefulWidget {
   const AddPlantPage({super.key});
 
@@ -19,11 +22,25 @@ class _AddPlantPageState extends State<AddPlantPage> {
 
   final _nameCtrl = TextEditingController();
   final _intervalCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
 
   List<SpeciesTemplate> _templates = [];
   SpeciesTemplate? _selectedTemplate;
   String _medium = 'soil';
   String? _locationId = 'living';
+
+  // 档案信息（不填就用模板里的）
+  String? _lightPref;
+  String? _waterPref;
+  int _toxicity = 0;
+
+  // 提醒时间，可以加多条
+  final List<TimeOfDay> _reminders = [];
+
+  // 额外养护类型：taskType -> 间隔天数
+  final Map<String, int> _extraSchedules = {};
+
   bool _saving = false;
   String? _error;
 
@@ -37,6 +54,42 @@ class _AddPlantPageState extends State<AddPlantPage> {
     'office': '办公室',
   };
 
+  static const _lights = <String, String>{
+    'strong': '强光',
+    'medium': '散射光',
+    'low': '耐阴',
+  };
+
+  static const _waters = <String, String>{
+    'dry_before_water': '见干见湿',
+    'keep_moist': '保持湿润',
+    'drought_tolerant': '耐旱',
+  };
+
+  /// 0 无毒 / 1 对宠物有毒 / 2 对儿童有毒 / 3 两者皆有毒 / 4 有毒
+  static const _toxicityLabels = <int, String>{
+    0: '无毒',
+    1: '对宠物有毒',
+    2: '对儿童有毒',
+    3: '两者皆有毒',
+    4: '有毒',
+  };
+
+  /// 可额外勾选的养护类型和默认间隔
+  static const _extraOptions = <String, int>{
+    'mist': 7,
+    'prune': 30,
+    'rotate': 15,
+    'pest_check': 30,
+  };
+
+  static const _extraLabels = <String, String>{
+    'mist': '叶面喷雾',
+    'prune': '修剪',
+    'rotate': '转盆',
+    'pest_check': '病虫害检查',
+  };
+
   @override
   void initState() {
     super.initState();
@@ -47,6 +100,8 @@ class _AddPlantPageState extends State<AddPlantPage> {
   void dispose() {
     _nameCtrl.dispose();
     _intervalCtrl.dispose();
+    _noteCtrl.dispose();
+    _descCtrl.dispose();
     super.dispose();
   }
 
@@ -60,24 +115,35 @@ class _AddPlantPageState extends State<AddPlantPage> {
     setState(() {
       _selectedTemplate = t;
       if (t != null) {
-        final days = t.defaultInterval(_medium);
-        if (days != null) _intervalCtrl.text = '$days';
-        if (_nameCtrl.text.trim().isEmpty || _nameCtrl.text == t.name) {
-          _nameCtrl.text = t.name;
-        }
+        _lightPref = t.lightPref;
+        _waterPref = t.waterPref;
       }
+      final days = t?.defaultInterval(_medium);
+      if (days != null) _intervalCtrl.text = '$days';
     });
   }
 
   void _changeMedium(String medium) {
     setState(() {
       _medium = medium;
-      final t = _selectedTemplate;
-      if (t != null) {
-        final days = t.defaultInterval(medium);
-        if (days != null) _intervalCtrl.text = '$days';
-      }
+      final days = _selectedTemplate?.defaultInterval(medium);
+      if (days != null) _intervalCtrl.text = '$days';
     });
+  }
+
+  Future<void> _addReminder() async {
+    final picked = await showWheelTimePicker(
+      context: context,
+      initialTime: const TimeOfDay(hour: 10, minute: 0),
+      title: '几点提醒',
+    );
+    if (picked == null) return;
+    if (_reminders.any(
+      (r) => r.hour == picked.hour && r.minute == picked.minute,
+    )) {
+      return;
+    }
+    setState(() => _reminders.add(picked));
   }
 
   Future<void> _save() async {
@@ -99,7 +165,25 @@ class _AddPlantPageState extends State<AddPlantPage> {
         template: _selectedTemplate,
         locationId: _locationId,
         waterIntervalDays: int.tryParse(_intervalCtrl.text.trim()),
+        note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+        lightPref: _lightPref,
+        waterPref: _waterPref,
+        toxicity: _toxicity,
+        description: _descCtrl.text.trim().isEmpty
+            ? null
+            : _descCtrl.text.trim(),
+        reminders: [
+          for (final r in _reminders) (hour: r.hour, minute: r.minute),
+        ],
+        extraSchedules: [
+          for (final e in _extraSchedules.entries)
+            (taskType: e.key, intervalDays: e.value),
+        ],
       );
+      // 新加了提醒时间，排期要跟着更新
+      if (_reminders.isNotEmpty) {
+        await ReminderService.instance.reschedule();
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
@@ -194,6 +278,147 @@ class _AddPlantPageState extends State<AddPlantPage> {
             _templateInfo(_selectedTemplate!),
           ],
 
+          const SizedBox(height: 28),
+          _sectionTitle('档案信息'),
+          const SizedBox(height: 12),
+          _label('光照偏好'),
+          DropdownButtonFormField<String?>(
+            initialValue: _lightPref,
+            decoration: _decoration('可不选'),
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('未设置')),
+              for (final e in _lights.entries)
+                DropdownMenuItem<String?>(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => _lightPref = v),
+          ),
+
+          const SizedBox(height: 16),
+          _label('浇水偏好'),
+          DropdownButtonFormField<String?>(
+            initialValue: _waterPref,
+            decoration: _decoration('可不选'),
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('未设置')),
+              for (final e in _waters.entries)
+                DropdownMenuItem<String?>(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => _waterPref = v),
+          ),
+
+          const SizedBox(height: 16),
+          _label('毒性'),
+          DropdownButtonFormField<int>(
+            initialValue: _toxicity,
+            decoration: _decoration('选择'),
+            items: [
+              for (final e in _toxicityLabels.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => _toxicity = v ?? 0),
+          ),
+
+          const SizedBox(height: 16),
+          _label('备注'),
+          TextField(
+            controller: _noteCtrl,
+            maxLines: 2,
+            decoration: _decoration('比如放在阳台东侧'),
+          ),
+
+          const SizedBox(height: 28),
+          _sectionTitle('提醒时间'),
+          const SizedBox(height: 8),
+          if (_reminders.isEmpty)
+            const Text(
+              '没有单独设置的话，跟随默认时间 10:00 提醒',
+              style: TextStyle(fontSize: 12, color: Colors.black45),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final r in _reminders)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                    decoration: BoxDecoration(
+                      color: _green.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${r.hour.toString().padLeft(2, '0')}:'
+                          '${r.minute.toString().padLeft(2, '0')}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: _green,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        GestureDetector(
+                          onTap: () => setState(() => _reminders.remove(r)),
+                          behavior: HitTestBehavior.opaque,
+                          child: const Padding(
+                            padding: EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.cancel,
+                              size: 16,
+                              color: Colors.black26,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _addReminder,
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('添加时间'),
+              style: TextButton.styleFrom(
+                foregroundColor: _green,
+                padding: EdgeInsets.zero,
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 28),
+          _sectionTitle('养护类型'),
+          const SizedBox(height: 4),
+          const Text(
+            '浇水和换水会按培养方式自动建，生长记录默认 15 天。下面可以再勾几个。',
+            style: TextStyle(fontSize: 12, color: Colors.black45),
+          ),
+          const SizedBox(height: 8),
+          for (final e in _extraOptions.entries)
+            CheckboxListTile(
+              value: _extraSchedules.containsKey(e.key),
+              onChanged: (v) => setState(() {
+                if (v == true) {
+                  _extraSchedules[e.key] = e.value;
+                } else {
+                  _extraSchedules.remove(e.key);
+                }
+              }),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(
+                '${_extraLabels[e.key]}  每 ${_extraSchedules[e.key] ?? e.value} 天',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+
           if (_error != null) ...[
             const SizedBox(height: 16),
             Container(
@@ -236,6 +461,13 @@ class _AddPlantPageState extends State<AddPlantPage> {
           const SizedBox(height: 120),
         ],
       ),
+    );
+  }
+
+  Widget _sectionTitle(String text) {
+    return Text(
+      text,
+      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
     );
   }
 

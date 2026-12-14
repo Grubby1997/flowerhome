@@ -60,15 +60,30 @@ class StatsService {
       "SELECT COUNT(*) FROM plant WHERE deleted_flag = 'N' AND status = 'active'",
     );
     final logCount = await count(
-      "SELECT COUNT(*) FROM care_log WHERE deleted_flag = 'N'",
+      "SELECT COUNT(*) FROM care_log l "
+      "WHERE l.deleted_flag = 'N' AND EXISTS ("
+      "  SELECT 1 FROM plant p WHERE p.id = l.plant_id "
+      "  AND p.deleted_flag = 'N' AND p.status = 'active'"
+      ")",
     );
+    // 照片只算「生长记录」里的：单独为封面拍的照片（log_id 为空）不算
     final photoCount = await count(
-      "SELECT COUNT(*) FROM photo WHERE deleted_flag = 'N'",
+      "SELECT COUNT(*) FROM photo ph "
+      "WHERE ph.deleted_flag = 'N' AND ph.log_id IS NOT NULL AND EXISTS ("
+      "  SELECT 1 FROM care_log l WHERE l.id = ph.log_id "
+      "  AND l.deleted_flag = 'N' AND l.task_type = 'growth'"
+      ") AND EXISTS ("
+      "  SELECT 1 FROM plant p WHERE p.id = ph.plant_id "
+      "  AND p.deleted_flag = 'N' AND p.status = 'active'"
+      ")",
     );
     // 有打卡的不同日期数，用来展示「坚持了多少天」
     final activeDays = await count(
-      "SELECT COUNT(DISTINCT substr(done_at, 1, 10)) FROM care_log "
-      "WHERE deleted_flag = 'N'",
+      "SELECT COUNT(DISTINCT substr(l.done_at, 1, 10)) FROM care_log l "
+      "WHERE l.deleted_flag = 'N' AND EXISTS ("
+      "  SELECT 1 FROM plant p WHERE p.id = l.plant_id "
+      "  AND p.deleted_flag = 'N' AND p.status = 'active'"
+      ")",
     );
     final types = await count(
       "SELECT COUNT(DISTINCT task_type) FROM care_schedule "
@@ -95,8 +110,11 @@ class StatsService {
     ).subtract(Duration(days: days - 1));
 
     final rows = await db.rawQuery(
-      "SELECT substr(done_at, 1, 10) AS d, COUNT(*) AS c FROM care_log "
-      "WHERE deleted_flag = 'N' AND done_at >= ? GROUP BY d",
+      "SELECT substr(l.done_at, 1, 10) AS d, COUNT(*) AS c FROM care_log l "
+      "WHERE l.deleted_flag = 'N' AND l.done_at >= ? AND EXISTS ("
+      "  SELECT 1 FROM plant p WHERE p.id = l.plant_id "
+      "  AND p.deleted_flag = 'N' AND p.status = 'active'"
+      ") GROUP BY d",
       [_isoDate(start)],
     );
 
